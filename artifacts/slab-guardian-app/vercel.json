@@ -1,0 +1,5 @@
+{
+  "buildCommand": "cd ../../ && pnpm install --frozen-lockfile && pnpm --filter @workspace/slab-guardian-app run build",
+  "outputDirectory": "dist/public",
+  "framework": null
+}
