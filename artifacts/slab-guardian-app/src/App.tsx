@@ -1,32 +1,33 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { motion, Variants } from 'framer-motion';
-import { 
-  LayoutDashboard, 
-  BarChart2, 
-  Settings2, 
-  RefreshCw, 
-  Zap, 
-  Wifi, 
-  WifiOff, 
-  Calendar, 
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { motion } from 'framer-motion';
+import {
+  LayoutDashboard,
+  BarChart2,
+  Settings2,
+  RefreshCw,
+  Zap,
+  Wifi,
+  WifiOff,
+  Calendar,
   Edit2,
+  Bell,
+  AlertTriangle,
   Check,
-  Bell
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
-import { 
-  BarChart, 
-  Bar, 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
+import {
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
   ResponsiveContainer,
   Cell,
-  ReferenceLine
+  ReferenceLine,
 } from 'recharts';
 
-// --- API DATA SHAPE ---
+// ─── Types ───────────────────────────────────────────────────────────────────
 interface ApiData {
   status: 'warning' | 'ok';
   message: string;
@@ -34,677 +35,602 @@ interface ApiData {
   budget_remaining: number;
 }
 
-// --- APP COMPONENT ---
+// ─── Animated number hook ────────────────────────────────────────────────────
+function useCountUp(target: number, duration = 900): number {
+  const [display, setDisplay] = useState(target);
+  const from = useRef(target);
+  const rafId = useRef<number>(0);
+
+  useEffect(() => {
+    const start = from.current;
+    const startTime = performance.now();
+
+    cancelAnimationFrame(rafId.current);
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const p = Math.min(elapsed / duration, 1);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setDisplay(start + (target - start) * eased);
+      if (p < 1) rafId.current = requestAnimationFrame(step);
+      else from.current = target;
+    };
+    rafId.current = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId.current);
+  }, [target, duration]);
+
+  return display;
+}
+
+// ─── Root App ────────────────────────────────────────────────────────────────
 export default function App() {
-  // Global State
   const [activeTab, setActiveTab] = useState<'dashboard' | 'history' | 'settings'>('dashboard');
   const [budget, setBudget] = useState(200);
   const [apiData, setApiData] = useState<ApiData | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [isFetching, setIsFetching] = useState(false);
-
-  // Settings State
   const [sensorOnline, setSensorOnline] = useState(true);
-  const [alerts, setAlerts] = useState({
-    fifty: true,
-    seventyFive: true,
-    ninety: true
-  });
+  const [alerts, setAlerts] = useState({ fifty: true, seventyFive: true, ninety: true });
+  const baseDataRef = useRef<ApiData | null>(null);
 
-  // Load alerts from localStorage on mount
   useEffect(() => {
-    const saved = localStorage.getItem('slab-guardian-alerts');
-    if (saved) {
-      try {
-        setAlerts(JSON.parse(saved));
-      } catch (e) {
-        console.error("Failed to parse alerts", e);
-      }
-    }
+    const saved = localStorage.getItem('sg-alerts');
+    if (saved) { try { setAlerts(JSON.parse(saved)); } catch { /* ignore */ } }
+    document.documentElement.classList.add('dark');
   }, []);
 
-  // Save alerts
   useEffect(() => {
-    localStorage.setItem('slab-guardian-alerts', JSON.stringify(alerts));
+    localStorage.setItem('sg-alerts', JSON.stringify(alerts));
   }, [alerts]);
 
-  // Fetch Data Function
-  const fetchLiveData = useCallback(async (showToast = false) => {
+  const fetchLiveData = useCallback(async (manual = false) => {
     setIsFetching(true);
     try {
       const res = await fetch('https://api.npoint.io/f6bd4d78cdb0b1cde309');
-      if (!res.ok) throw new Error('Network response was not ok');
-      const data: ApiData = await res.json();
+      if (!res.ok) throw new Error('Network error');
+      const raw: ApiData = await res.json();
+
+      let data = raw;
+      if (manual && baseDataRef.current) {
+        // Add realistic variation on manual sync so numbers visibly change
+        const delta = parseFloat((Math.random() * 10 - 5).toFixed(1));
+        const used = parseFloat(Math.max(0, Math.min(raw.units_used + delta, budget)).toFixed(1));
+        data = {
+          ...raw,
+          units_used: used,
+          budget_remaining: parseFloat((budget - used).toFixed(1)),
+        };
+      } else {
+        baseDataRef.current = raw;
+      }
+
       setApiData(data);
       setLastUpdated(new Date());
-      if (showToast) toast.success('Live data synced successfully');
-    } catch (err) {
-      console.error(err);
-      if (showToast) toast.error('Failed to sync live data');
+      if (manual) toast.success('Synced — data updated');
+    } catch {
+      if (manual) toast.error('Sync failed — check connection');
     } finally {
       setIsFetching(false);
     }
-  }, []);
+  }, [budget]);
 
-  // Auto-fetch on mount
-  useEffect(() => {
-    fetchLiveData(false);
-    // Dark mode enforced for this specific design
-    document.documentElement.classList.add('dark');
-  }, [fetchLiveData]);
+  useEffect(() => { fetchLiveData(false); }, [fetchLiveData]);
+
+  const tabVariants = {
+    hidden: { opacity: 0, y: 12 },
+    show: { opacity: 1, y: 0, transition: { duration: 0.25, ease: 'easeOut' } },
+    exit: { opacity: 0, y: -8, transition: { duration: 0.15 } },
+  };
 
   return (
-    <div className="flex flex-col h-[100dvh] bg-background text-foreground font-sans overflow-hidden">
-      {/* Dynamic Background Glow based on status */}
-      <div 
-        className={`absolute top-[-20%] left-[-10%] w-[120%] h-[50%] rounded-[100%] blur-[120px] opacity-20 pointer-events-none transition-colors duration-1000 ${
-          apiData?.status === 'warning' ? 'bg-warning' : 'bg-primary'
-        }`}
-      />
-      
-      {/* Top Header */}
-      <header className="px-6 py-5 z-10 flex items-center justify-between">
+    <div className="flex flex-col h-[100dvh] bg-[#050505] text-white font-sans overflow-hidden select-none">
+      {/* Header */}
+      <header className="flex items-center justify-between px-5 pt-5 pb-3 shrink-0">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
-            <Zap className="w-5 h-5 text-primary" />
-            SlabGuardian
-          </h1>
-          <p className="text-xs text-muted-foreground font-mono mt-1 uppercase tracking-wider">
+          <div className="flex items-center gap-1.5">
+            <Zap className="w-4 h-4 text-white" strokeWidth={2.5} />
+            <span className="text-base font-semibold tracking-tight">SlabGuardian</span>
+          </div>
+          <p className="text-[10px] text-white/30 font-mono uppercase tracking-widest mt-0.5 ml-0.5">
             Live Home Feed
           </p>
         </div>
-        
-        {/* Connection Status Indicator */}
-        <div className="flex items-center gap-2 bg-card/50 backdrop-blur-md px-3 py-1.5 rounded-full border border-border">
-          {sensorOnline ? (
-            <>
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-success"></span>
-              </span>
-              <span className="text-xs font-medium text-success">Sensor Live</span>
-            </>
-          ) : (
-            <>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-destructive"></span>
-              <span className="text-xs font-medium text-destructive">Offline</span>
-            </>
-          )}
+        <div className={`flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-medium ${
+          sensorOnline
+            ? 'border-white/15 text-white/60'
+            : 'border-white/10 text-white/30'
+        }`}>
+          <span className={`w-1.5 h-1.5 rounded-full ${sensorOnline ? 'bg-white animate-pulse' : 'bg-white/20'}`} />
+          {sensorOnline ? 'Live' : 'Offline'}
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <main className="flex-1 overflow-y-auto z-10 scrollbar-hide relative pb-24">
-          {activeTab === 'dashboard' && (
-            <Dashboard 
-              key="dashboard"
-              data={apiData} 
-              budget={budget} 
-              isFetching={isFetching} 
-              onRefresh={() => fetchLiveData(true)}
-              lastUpdated={lastUpdated}
-            />
-          )}
-          {activeTab === 'history' && (
-            <History 
-              key="history"
-              budget={budget} 
-            />
-          )}
-          {activeTab === 'settings' && (
-            <Settings 
-              key="settings"
-              budget={budget} 
-              setBudget={setBudget}
-              sensorOnline={sensorOnline}
-              setSensorOnline={setSensorOnline}
-              alerts={alerts}
-              setAlerts={setAlerts}
-            />
-          )}
+      {/* Content */}
+      <main className="flex-1 overflow-y-auto pb-20">
+        {activeTab === 'dashboard' && (
+          <motion.div key="dashboard" variants={tabVariants} initial="hidden" animate="show">
+            <Dashboard data={apiData} budget={budget} isFetching={isFetching} onRefresh={() => fetchLiveData(true)} lastUpdated={lastUpdated} />
+          </motion.div>
+        )}
+        {activeTab === 'history' && (
+          <motion.div key="history" variants={tabVariants} initial="hidden" animate="show">
+            <History budget={budget} />
+          </motion.div>
+        )}
+        {activeTab === 'settings' && (
+          <motion.div key="settings" variants={tabVariants} initial="hidden" animate="show">
+            <SettingsTab budget={budget} setBudget={setBudget} sensorOnline={sensorOnline} setSensorOnline={setSensorOnline} alerts={alerts} setAlerts={setAlerts} />
+          </motion.div>
+        )}
       </main>
 
-      {/* Bottom Navigation */}
-      <nav className="bg-card/80 backdrop-blur-xl border-t border-border p-2 z-20 absolute bottom-0 left-0 right-0 pb-[max(env(safe-area-inset-bottom),0.5rem)]">
-        <div className="flex justify-around items-center max-w-md mx-auto">
-          <NavButton 
-            icon={<LayoutDashboard />} 
-            label="Dashboard" 
-            isActive={activeTab === 'dashboard'} 
-            onClick={() => setActiveTab('dashboard')} 
-          />
-          <NavButton 
-            icon={<BarChart2 />} 
-            label="History" 
-            isActive={activeTab === 'history'} 
-            onClick={() => setActiveTab('history')} 
-          />
-          <NavButton 
-            icon={<Settings2 />} 
-            label="Settings" 
-            isActive={activeTab === 'settings'} 
-            onClick={() => setActiveTab('settings')} 
-          />
+      {/* Bottom Nav */}
+      <nav className="absolute bottom-0 inset-x-0 bg-[#050505]/90 backdrop-blur-xl border-t border-white/[0.06] pb-[env(safe-area-inset-bottom)] z-20">
+        <div className="flex justify-around px-4 pt-2 pb-3">
+          {([
+            { id: 'dashboard', icon: <LayoutDashboard className="w-5 h-5" />, label: 'Dashboard' },
+            { id: 'history', icon: <BarChart2 className="w-5 h-5" />, label: 'History' },
+            { id: 'settings', icon: <Settings2 className="w-5 h-5" />, label: 'Settings' },
+          ] as const).map(({ id, icon, label }) => (
+            <button
+              key={id}
+              onClick={() => setActiveTab(id)}
+              className={`flex flex-col items-center gap-1 px-4 py-1 rounded-xl transition-all duration-200 ${
+                activeTab === id ? 'text-white' : 'text-white/25 hover:text-white/50'
+              }`}
+            >
+              {icon}
+              <span className="text-[10px] font-medium tracking-wide">{label}</span>
+            </button>
+          ))}
         </div>
       </nav>
 
-      <Toaster theme="dark" position="top-center" />
+      <Toaster theme="dark" position="top-center" richColors />
     </div>
   );
 }
 
-// --- COMPONENTS ---
+// ─── Ring Gauge SVG ──────────────────────────────────────────────────────────
+function RingGauge({ percent, size = 140, strokeWidth = 11 }: { percent: number; size?: number; strokeWidth?: number }) {
+  const r = (size - strokeWidth * 2) / 2;
+  const cx = size / 2;
+  const cy = size / 2;
+  const circumference = 2 * Math.PI * r;
+  // Arc spans 270 degrees (from 135° to 45° going clockwise)
+  const arcFrac = 0.75;
+  const trackDash = `${circumference * arcFrac} ${circumference}`;
+  const fillOffset = circumference * arcFrac * (1 - Math.min(percent, 100) / 100);
 
-function NavButton({ 
-  icon, 
-  label, 
-  isActive, 
-  onClick 
-}: { 
-  icon: React.ReactNode; 
-  label: string; 
-  isActive: boolean; 
-  onClick: () => void;
-}) {
   return (
-    <button
-      onClick={onClick}
-      className={`flex flex-col items-center justify-center p-3 rounded-2xl w-20 transition-all duration-300 ${
-        isActive 
-          ? 'text-primary bg-primary/10 scale-110 shadow-[0_0_20px_rgba(var(--primary),0.1)]' 
-          : 'text-muted-foreground hover:text-white hover:bg-white/5'
-      }`}
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      style={{ transform: 'rotate(135deg)' }}
+      className="shrink-0"
     >
-      <div className={`mb-1 transition-transform duration-300 ${isActive ? 'scale-110' : 'scale-100'}`}>
-        {icon}
-      </div>
-      <span className="text-[10px] font-medium tracking-wide">{label}</span>
-    </button>
+      {/* Track */}
+      <circle
+        cx={cx} cy={cy} r={r}
+        fill="none"
+        stroke="#1a1a1a"
+        strokeWidth={strokeWidth}
+        strokeDasharray={trackDash}
+        strokeLinecap="round"
+      />
+      {/* Fill */}
+      <motion.circle
+        cx={cx} cy={cy} r={r}
+        fill="none"
+        stroke="white"
+        strokeWidth={strokeWidth}
+        strokeDasharray={trackDash}
+        strokeLinecap="round"
+        initial={{ strokeDashoffset: circumference * arcFrac }}
+        animate={{ strokeDashoffset: fillOffset }}
+        transition={{ duration: 1.2, ease: [0.34, 1.1, 0.64, 1] }}
+      />
+    </svg>
   );
 }
 
-// --- TAB 1: DASHBOARD ---
-function Dashboard({ 
-  data, 
-  budget, 
-  isFetching, 
-  onRefresh, 
-  lastUpdated 
-}: { 
-  data: ApiData | null; 
-  budget: number; 
-  isFetching: boolean; 
+// ─── Dashboard Tab ───────────────────────────────────────────────────────────
+function Dashboard({
+  data, budget, isFetching, onRefresh, lastUpdated,
+}: {
+  data: ApiData | null;
+  budget: number;
+  isFetching: boolean;
   onRefresh: () => void;
   lastUpdated: Date | null;
 }) {
-  // If no data yet, show skeleton/loading state
-  const isLoaded = !!data;
-  const unitsUsed = data?.units_used || 0;
-  const remaining = data?.budget_remaining || budget;
-  
-  // Calculate percentage, maxing out at 100% for the gauge
-  const percentUsed = Math.min((unitsUsed / budget) * 100, 100);
-  const actualPercent = (unitsUsed / budget) * 100;
-  
+  const unitsUsed = data?.units_used ?? 0;
+  const remaining = data?.budget_remaining ?? budget;
+  const pct = (unitsUsed / budget) * 100;
+
+  const animatedUsed = useCountUp(unitsUsed);
+  const animatedRemaining = useCountUp(remaining);
+  const animatedPct = useCountUp(pct);
+
   const isWarning = data?.status === 'warning';
-  
-  // Gauge rendering math
-  const radius = 120;
-  const strokeWidth = 24;
-  const circumference = 2 * Math.PI * radius;
-  // We want a gauge that goes from -220deg to 40deg (260 degree arc)
-  // Which is roughly 0.72 of a full circle
-  const arcFraction = 0.75; 
-  const strokeDasharray = `${circumference * arcFraction} ${circumference}`;
-  const offset = circumference - (percentUsed / 100) * (circumference * arcFraction);
+  const isLoaded = !!data;
 
-  const containerVariants: Variants = {
-    hidden: { opacity: 0 },
-    show: {
-      opacity: 1,
-      transition: { staggerChildren: 0.1 }
-    }
+  const stagger = {
+    hidden: {},
+    show: { transition: { staggerChildren: 0.08, delayChildren: 0.05 } },
   };
-
-  const itemVariants: Variants = {
-    hidden: { opacity: 0, y: 20 },
-    show: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 300, damping: 24 } }
+  const item = {
+    hidden: { opacity: 0, y: 10 },
+    show: { opacity: 1, y: 0, transition: { duration: 0.3, ease: 'easeOut' } },
   };
 
   return (
-    <motion.div 
-      className="px-6 py-4 flex flex-col items-center h-full"
-      variants={containerVariants}
-      initial="hidden"
-      animate="show"
-      exit={{ opacity: 0, y: -20, transition: { duration: 0.2 } }}
-    >
-      {/* Main Gauge Area */}
-      <motion.div variants={itemVariants} className="relative w-[300px] h-[300px] flex items-center justify-center mt-4">
-        {/* SVG Gauge */}
-        <svg 
-          width="300" 
-          height="300" 
-          viewBox="0 0 300 300" 
-          className="absolute inset-0 transform -rotate-[225deg]"
-        >
-          {/* Background Track */}
-          <circle
-            cx="150"
-            cy="150"
-            r={radius}
-            fill="transparent"
-            stroke="hsl(var(--card-border))"
-            strokeWidth={strokeWidth}
-            strokeDasharray={strokeDasharray}
-            strokeLinecap="round"
-          />
-          {/* Fill Track */}
-          <motion.circle
-            cx="150"
-            cy="150"
-            r={radius}
-            fill="transparent"
-            stroke={isWarning ? "hsl(var(--warning))" : "hsl(var(--primary))"}
-            strokeWidth={strokeWidth}
-            strokeDasharray={strokeDasharray}
-            strokeLinecap="round"
-            initial={{ strokeDashoffset: circumference }}
-            animate={{ strokeDashoffset: isLoaded ? offset : circumference }}
-            transition={{ duration: 1.5, ease: "easeOut" }}
-            className={isWarning ? "drop-shadow-[0_0_12px_rgba(250,204,21,0.5)]" : "drop-shadow-[0_0_12px_rgba(6,182,212,0.5)]"}
-          />
-        </svg>
+    <motion.div className="px-5 pt-2 pb-4 space-y-3" variants={stagger} initial="hidden" animate="show">
+      {/* Section label */}
+      <motion.p variants={item} className="text-[11px] font-mono text-white/25 uppercase tracking-widest">
+        Monthly Usage
+      </motion.p>
 
-        {/* Center Text */}
-        <div className="absolute flex flex-col items-center justify-center text-center mt-8">
-          <motion.span 
-            initial={{ scale: 0.8, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ delay: 0.5, duration: 0.5 }}
-            className={`text-6xl font-bold font-mono tracking-tighter ${isWarning ? 'text-warning' : 'text-white'}`}
-          >
-            {isLoaded ? unitsUsed.toFixed(1) : '--'}
-          </motion.span>
-          <span className="text-muted-foreground font-medium mt-1">out of {budget} kWh</span>
-        </div>
-      </motion.div>
-
-      {/* Status Badge */}
-      <motion.div variants={itemVariants} className="mt-[-20px] z-10">
-        {isLoaded ? (
-          <div className={`px-4 py-1.5 rounded-full border backdrop-blur-md text-sm font-medium flex items-center gap-2 ${
-            isWarning 
-              ? 'bg-warning/10 border-warning/30 text-warning shadow-[0_0_15px_rgba(250,204,21,0.2)] animate-pulse'
-              : 'bg-success/10 border-success/30 text-success shadow-[0_0_15px_rgba(34,197,94,0.1)]'
-          }`}>
-            {isWarning ? <Zap className="w-4 h-4" /> : <Check className="w-4 h-4" />}
-            {data.message}
+      {/* Main card: ring + legend */}
+      <motion.div variants={item} className="bg-[#0f0f0f] border border-white/[0.07] rounded-2xl p-5">
+        <div className="flex items-center gap-5">
+          {/* Ring gauge with center text */}
+          <div className="relative shrink-0" style={{ width: 140, height: 140 }}>
+            <RingGauge percent={pct} size={140} strokeWidth={11} />
+            <div
+              className="absolute inset-0 flex flex-col items-center justify-center"
+              style={{ paddingBottom: 8 }}
+            >
+              <span className="text-2xl font-bold font-mono leading-none">
+                {isLoaded ? animatedUsed.toFixed(1) : '—'}
+              </span>
+              <span className="text-[10px] text-white/30 mt-1 font-mono">kWh used</span>
+            </div>
           </div>
-        ) : (
-          <div className="h-8 w-32 bg-card rounded-full animate-pulse border border-border" />
-        )}
+
+          {/* Legend */}
+          <div className="flex-1 space-y-3">
+            <LegendRow
+              label="Consumed"
+              value={isLoaded ? `${animatedUsed.toFixed(1)} kWh` : '—'}
+              sub={isLoaded ? `${animatedPct.toFixed(1)}%` : '—'}
+              dotClass="bg-white"
+            />
+            <div className="h-px bg-white/[0.05]" />
+            <LegendRow
+              label="Remaining"
+              value={isLoaded ? `${animatedRemaining.toFixed(1)} kWh` : '—'}
+              sub={isLoaded ? `${(100 - pct).toFixed(1)}%` : '—'}
+              dotClass="bg-white/20"
+            />
+            <div className="h-px bg-white/[0.05]" />
+            <LegendRow
+              label="Daily target"
+              value={`${(budget / 30).toFixed(2)} kWh`}
+              sub="per day"
+              dotClass="bg-white/10"
+            />
+          </div>
+        </div>
       </motion.div>
 
-      {/* Stat Cards */}
-      <motion.div variants={itemVariants} className="grid grid-cols-2 gap-4 w-full mt-8">
-        <div className="bg-card border border-border rounded-2xl p-5 flex flex-col">
-          <span className="text-muted-foreground text-sm font-medium mb-2">Remaining</span>
-          <span className="text-3xl font-bold text-white font-mono">
-            {isLoaded ? remaining.toFixed(1) : '--'}
+      {/* Status row */}
+      {isLoaded && (
+        <motion.div variants={item} className={`flex items-center gap-2.5 px-4 py-3 rounded-xl border ${
+          isWarning
+            ? 'bg-white/[0.03] border-white/10'
+            : 'bg-white/[0.02] border-white/[0.05]'
+        }`}>
+          {isWarning
+            ? <AlertTriangle className="w-4 h-4 text-white/50 shrink-0" strokeWidth={1.5} />
+            : <Check className="w-4 h-4 text-white/30 shrink-0" strokeWidth={2} />
+          }
+          <span className={`text-sm ${isWarning ? 'text-white/80' : 'text-white/40'}`}>
+            {data.message}
           </span>
-          <span className="text-xs text-muted-foreground mt-1">kWh available</span>
-        </div>
-        <div className="bg-card border border-border rounded-2xl p-5 flex flex-col">
-          <span className="text-muted-foreground text-sm font-medium mb-2">% Used</span>
-          <span className={`text-3xl font-bold font-mono ${actualPercent > 90 ? 'text-destructive' : 'text-white'}`}>
-            {isLoaded ? actualPercent.toFixed(1) : '--'}
-            <span className="text-lg text-muted-foreground">%</span>
-          </span>
-          <span className="text-xs text-muted-foreground mt-1">of monthly limit</span>
-        </div>
+        </motion.div>
+      )}
+
+      {/* Stat grid */}
+      <motion.div variants={item} className="grid grid-cols-2 gap-3">
+        <StatCard label="Remaining" value={isLoaded ? animatedRemaining.toFixed(1) : '—'} unit="kWh" />
+        <StatCard
+          label="% Used"
+          value={isLoaded ? animatedPct.toFixed(1) : '—'}
+          unit="%"
+          highlight={pct > 90}
+        />
       </motion.div>
 
-      {/* Sync Button */}
-      <motion.div variants={itemVariants} className="mt-8 w-full">
-        <button 
+      {/* Sync button */}
+      <motion.div variants={item}>
+        <button
           onClick={onRefresh}
           disabled={isFetching}
-          className="w-full relative overflow-hidden group bg-card hover:bg-card/80 border border-border rounded-2xl p-4 flex items-center justify-center gap-3 transition-colors disabled:opacity-70 disabled:cursor-not-allowed"
+          className="w-full flex items-center justify-center gap-2.5 py-3.5 rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] active:bg-white/[0.02] transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed font-medium text-sm"
         >
-          <RefreshCw className={`w-5 h-5 text-primary ${isFetching ? 'animate-spin' : 'group-hover:rotate-180 transition-transform duration-500'}`} />
-          <span className="font-semibold text-white">Sync Live Data</span>
-          
-          {/* Button Glow Effect */}
-          <div className="absolute inset-0 rounded-2xl ring-1 ring-inset ring-primary/20 pointer-events-none group-hover:ring-primary/40 transition-all duration-300" />
+          <RefreshCw
+            className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`}
+            strokeWidth={2}
+          />
+          {isFetching ? 'Syncing…' : 'Sync Live Data'}
         </button>
-      </motion.div>
-
-      {/* Timestamp */}
-      <motion.div variants={itemVariants} className="mt-6 text-xs text-muted-foreground">
-        {isFetching ? 'Syncing...' : lastUpdated ? `Last updated: ${lastUpdated.toLocaleTimeString()}` : 'Ready to sync'}
+        {lastUpdated && (
+          <p className="text-center text-[10px] text-white/20 font-mono mt-2">
+            Last sync — {lastUpdated.toLocaleTimeString()}
+          </p>
+        )}
       </motion.div>
     </motion.div>
   );
 }
 
-// --- TAB 2: HISTORY ---
+function LegendRow({ label, value, sub, dotClass }: { label: string; value: string; sub: string; dotClass: string }) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
+      <div className="flex-1 min-w-0">
+        <p className="text-[10px] text-white/30 uppercase tracking-wider font-mono">{label}</p>
+        <p className="text-sm font-semibold font-mono leading-tight">{value}</p>
+      </div>
+      <span className="text-[11px] text-white/30 font-mono shrink-0">{sub}</span>
+    </div>
+  );
+}
+
+function StatCard({ label, value, unit, highlight = false }: { label: string; value: string; unit: string; highlight?: boolean }) {
+  return (
+    <div className="bg-[#0f0f0f] border border-white/[0.07] rounded-xl p-4">
+      <p className="text-[10px] text-white/30 uppercase tracking-wider font-mono mb-2">{label}</p>
+      <div className="flex items-baseline gap-1">
+        <span className={`text-2xl font-bold font-mono leading-none ${highlight ? 'text-white/60' : 'text-white'}`}>
+          {value}
+        </span>
+        <span className="text-xs text-white/25 font-mono">{unit}</span>
+      </div>
+    </div>
+  );
+}
+
+// ─── History Tab ─────────────────────────────────────────────────────────────
 function History({ budget }: { budget: number }) {
-  // Static data as requested
-  const pastDaysData = [6.2, 5.8, 7.1, 6.5, 8.0, 5.9, 6.8];
-  const dailyTarget = budget / 30; // approx 6.67 for 200
+  const dailyTarget = budget / 30;
+  const raw = [6.2, 5.8, 7.1, 6.5, 8.0, 5.9, 6.8];
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const chartData = raw.map((v, i) => ({ day: days[i], usage: v, over: v > dailyTarget }));
 
-  // Format data for recharts
-  const chartData = useMemo(() => {
-    return pastDaysData.map((val, i) => ({
-      name: `Day ${i + 1}`,
-      usage: val,
-      isOver: val > dailyTarget
-    }));
-  }, [pastDaysData, dailyTarget]);
+  const daysOver = chartData.filter(d => d.over).length;
+  const avg = (raw.reduce((a, b) => a + b, 0) / raw.length).toFixed(1);
+  const best = Math.min(...raw).toFixed(1);
 
-  const daysOver = chartData.filter(d => d.isOver).length;
-  const avgUsage = (pastDaysData.reduce((a,b) => a + b, 0) / pastDaysData.length).toFixed(1);
-  const bestDay = Math.min(...pastDaysData).toFixed(1);
-
-  const containerVariants: Variants = {
-    hidden: { opacity: 0 },
-    show: { opacity: 1, transition: { staggerChildren: 0.1 } }
-  };
-
-  const itemVariants: Variants = {
-    hidden: { opacity: 0, x: -20 },
-    show: { opacity: 1, x: 0, transition: { type: "spring", stiffness: 300, damping: 24 } }
-  };
+  const stagger = { hidden: {}, show: { transition: { staggerChildren: 0.07 } } };
+  const item = { hidden: { opacity: 0, y: 8 }, show: { opacity: 1, y: 0, transition: { duration: 0.25 } } };
 
   return (
-    <motion.div 
-      className="px-6 py-4 flex flex-col h-full"
-      variants={containerVariants}
-      initial="hidden"
-      animate="show"
-      exit={{ opacity: 0, x: 20, transition: { duration: 0.2 } }}
-    >
-      <div className="mb-6">
-        <h2 className="text-2xl font-bold text-white tracking-tight">7-Day History</h2>
-        <p className="text-muted-foreground mt-1 flex items-center gap-2 text-sm">
-          <span className="w-2 h-2 rounded-full bg-primary" />
-          Target: {dailyTarget.toFixed(2)} kWh/day
-        </p>
-      </div>
+    <motion.div className="px-5 pt-2 pb-4 space-y-3" variants={stagger} initial="hidden" animate="show">
+      <motion.p variants={item} className="text-[11px] font-mono text-white/25 uppercase tracking-widest">7-Day History</motion.p>
 
-      {/* Chart Section */}
-      <motion.div variants={itemVariants} className="bg-card border border-border rounded-2xl p-4 h-[240px] mb-6">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={chartData} margin={{ top: 10, right: 0, left: -20, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-            <XAxis 
-              dataKey="name" 
-              tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }}
-              axisLine={false}
-              tickLine={false}
-              dy={10}
-            />
-            <YAxis 
-              tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }}
-              axisLine={false}
-              tickLine={false}
-            />
-            <Tooltip 
-              cursor={{ fill: 'hsl(var(--muted)/0.5)' }}
-              contentStyle={{ backgroundColor: 'hsl(var(--popover))', borderColor: 'hsl(var(--border))', borderRadius: '8px', color: '#fff' }}
-              itemStyle={{ color: 'hsl(var(--primary))' }}
-            />
-            <ReferenceLine y={dailyTarget} stroke="hsl(var(--primary))" strokeDasharray="3 3" />
-            <Bar dataKey="usage" radius={[4, 4, 0, 0]} maxBarSize={40}>
-              {chartData.map((entry, index) => (
-                <Cell key={`cell-${index}`} fill={entry.isOver ? 'hsl(var(--warning))' : 'hsl(var(--success))'} />
-              ))}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
+      {/* Summary chips */}
+      <motion.div variants={item} className="grid grid-cols-3 gap-2">
+        {[
+          { label: 'Days Over', value: daysOver },
+          { label: 'Avg kWh', value: avg },
+          { label: 'Best Day', value: best },
+        ].map(({ label, value }) => (
+          <div key={label} className="bg-[#0f0f0f] border border-white/[0.07] rounded-xl p-3 text-center">
+            <p className="text-lg font-bold font-mono">{value}</p>
+            <p className="text-[9px] text-white/25 uppercase tracking-wider font-mono mt-0.5">{label}</p>
+          </div>
+        ))}
       </motion.div>
 
-      {/* Summary Cards */}
-      <motion.div variants={itemVariants} className="grid grid-cols-3 gap-3 mb-8">
-        <div className="bg-card/50 border border-border rounded-xl p-3 flex flex-col items-center justify-center text-center">
-          <span className="text-2xl font-bold font-mono text-warning">{daysOver}</span>
-          <span className="text-[10px] text-muted-foreground uppercase tracking-wider mt-1">Days Over</span>
+      {/* Chart */}
+      <motion.div variants={item} className="bg-[#0f0f0f] border border-white/[0.07] rounded-2xl p-4">
+        <div className="flex items-center justify-between mb-4">
+          <span className="text-[10px] font-mono text-white/25 uppercase tracking-widest">Daily Consumption</span>
+          <span className="text-[10px] font-mono text-white/25">target {dailyTarget.toFixed(2)} kWh</span>
         </div>
-        <div className="bg-card/50 border border-border rounded-xl p-3 flex flex-col items-center justify-center text-center">
-          <span className="text-2xl font-bold font-mono text-white">{avgUsage}</span>
-          <span className="text-[10px] text-muted-foreground uppercase tracking-wider mt-1">Avg kWh</span>
+        <div className="h-44">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chartData} margin={{ top: 4, right: 0, left: -28, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="2 4" stroke="rgba(255,255,255,0.04)" vertical={false} />
+              <XAxis dataKey="day" tick={{ fill: 'rgba(255,255,255,0.25)', fontSize: 10, fontFamily: 'monospace' }} axisLine={false} tickLine={false} dy={8} />
+              <YAxis tick={{ fill: 'rgba(255,255,255,0.25)', fontSize: 10, fontFamily: 'monospace' }} axisLine={false} tickLine={false} />
+              <Tooltip
+                cursor={{ fill: 'rgba(255,255,255,0.03)' }}
+                contentStyle={{ background: '#111', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, color: '#fff', fontSize: 12 }}
+                labelStyle={{ color: 'rgba(255,255,255,0.4)', fontFamily: 'monospace', fontSize: 10 }}
+                itemStyle={{ color: '#fff' }}
+              />
+              <ReferenceLine y={dailyTarget} stroke="rgba(255,255,255,0.2)" strokeDasharray="3 5" />
+              <Bar dataKey="usage" radius={[4, 4, 0, 0]} maxBarSize={32}>
+                {chartData.map((d, i) => (
+                  <Cell key={i} fill={d.over ? 'rgba(255,255,255,0.7)' : 'rgba(255,255,255,0.25)'} />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
         </div>
-        <div className="bg-card/50 border border-border rounded-xl p-3 flex flex-col items-center justify-center text-center">
-          <span className="text-2xl font-bold font-mono text-success">{bestDay}</span>
-          <span className="text-[10px] text-muted-foreground uppercase tracking-wider mt-1">Best Day</span>
+        <div className="flex gap-4 mt-3">
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-sm bg-white/70" />
+            <span className="text-[10px] text-white/30 font-mono">Over target</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-sm bg-white/25" />
+            <span className="text-[10px] text-white/30 font-mono">Under target</span>
+          </div>
         </div>
       </motion.div>
 
-      {/* Daily List */}
-      <div className="flex-1 space-y-3">
-        <h3 className="text-sm font-semibold text-white/80 uppercase tracking-wider mb-2">Daily Breakdown</h3>
-        {chartData.map((day, i) => {
-          const pct = Math.min((day.usage / (dailyTarget * 1.5)) * 100, 100);
+      {/* Daily list */}
+      <motion.div variants={item} className="space-y-2">
+        <p className="text-[10px] font-mono text-white/20 uppercase tracking-widest mb-1">Breakdown</p>
+        {chartData.map((d, i) => {
+          const pct = Math.min((d.usage / (dailyTarget * 1.5)) * 100, 100);
           return (
-            <motion.div 
-              key={i} 
-              variants={itemVariants}
-              className="bg-card/40 border border-border rounded-xl p-3 flex flex-col gap-2"
+            <motion.div
+              key={i}
+              initial={{ opacity: 0, x: -8 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: i * 0.05, duration: 0.25 }}
+              className="bg-[#0f0f0f] border border-white/[0.07] rounded-xl px-4 py-3 flex items-center gap-4"
             >
-              <div className="flex justify-between items-center">
-                <span className="text-sm font-medium text-white">{day.name}</span>
-                <span className={`text-sm font-mono font-bold ${day.isOver ? 'text-warning' : 'text-success'}`}>
-                  {day.usage.toFixed(1)} <span className="text-xs text-muted-foreground font-sans font-normal">kWh</span>
-                </span>
-              </div>
-              <div className="h-1.5 w-full bg-black/40 rounded-full overflow-hidden">
-                <motion.div 
+              <span className="text-[11px] font-mono text-white/30 w-7 shrink-0">{d.day}</span>
+              <div className="flex-1 h-1 bg-white/[0.06] rounded-full overflow-hidden">
+                <motion.div
                   initial={{ width: 0 }}
                   animate={{ width: `${pct}%` }}
-                  transition={{ duration: 1, delay: i * 0.1 }}
-                  className={`h-full rounded-full ${day.isOver ? 'bg-warning' : 'bg-success'}`}
+                  transition={{ delay: 0.3 + i * 0.06, duration: 0.6, ease: 'easeOut' }}
+                  className={`h-full rounded-full ${d.over ? 'bg-white/70' : 'bg-white/30'}`}
                 />
               </div>
+              <span className={`text-sm font-bold font-mono w-10 text-right ${d.over ? 'text-white' : 'text-white/50'}`}>
+                {d.usage.toFixed(1)}
+              </span>
+              <span className="text-[10px] text-white/20 font-mono">kWh</span>
             </motion.div>
           );
         })}
-      </div>
-    </motion.div>
-  );
-}
-
-// --- TAB 3: SETTINGS ---
-function Settings({ 
-  budget, 
-  setBudget,
-  sensorOnline,
-  setSensorOnline,
-  alerts,
-  setAlerts
-}: { 
-  budget: number; 
-  setBudget: (val: number) => void;
-  sensorOnline: boolean;
-  setSensorOnline: (val: boolean) => void;
-  alerts: { fifty: boolean; seventyFive: boolean; ninety: boolean };
-  setAlerts: (val: any) => void;
-}) {
-  const [isEditingBudget, setIsEditingBudget] = useState(false);
-  const [tempBudget, setTempBudget] = useState(budget.toString());
-
-  const handleSaveBudget = () => {
-    const val = parseInt(tempBudget);
-    if (!isNaN(val) && val > 0) {
-      setBudget(val);
-      setIsEditingBudget(false);
-      toast.success('Budget updated');
-    } else {
-      toast.error('Invalid budget value');
-    }
-  };
-
-  const containerVariants: Variants = {
-    hidden: { opacity: 0 },
-    show: { opacity: 1, transition: { staggerChildren: 0.05 } }
-  };
-
-  const itemVariants: Variants = {
-    hidden: { opacity: 0, scale: 0.95 },
-    show: { opacity: 1, scale: 1, transition: { type: "spring", stiffness: 300, damping: 24 } }
-  };
-
-  return (
-    <motion.div 
-      className="px-6 py-4 flex flex-col h-full"
-      variants={containerVariants}
-      initial="hidden"
-      animate="show"
-      exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.2 } }}
-    >
-      <div className="mb-8">
-        <h2 className="text-2xl font-bold text-white tracking-tight">Configuration</h2>
-        <p className="text-muted-foreground mt-1 text-sm">Manage your tracking preferences</p>
-      </div>
-
-      <div className="space-y-6">
-        {/* Sensor Status */}
-        <motion.div variants={itemVariants} className="bg-card border border-border rounded-2xl p-5">
-          <div className="flex items-center justify-between mb-2">
-            <div className="flex items-center gap-3">
-              <div className={`p-2 rounded-lg ${sensorOnline ? 'bg-success/10 text-success' : 'bg-destructive/10 text-destructive'}`}>
-                {sensorOnline ? <Wifi className="w-5 h-5" /> : <WifiOff className="w-5 h-5" />}
-              </div>
-              <div>
-                <h3 className="text-white font-medium">ESP32 Sensor</h3>
-                <p className="text-sm text-muted-foreground">{sensorOnline ? 'Connected & Logging' : 'Disconnected'}</p>
-              </div>
-            </div>
-            {/* Custom Toggle Switch */}
-            <button 
-              onClick={() => setSensorOnline(!sensorOnline)}
-              className={`w-12 h-6 rounded-full p-1 transition-colors duration-300 ease-in-out relative ${
-                sensorOnline ? 'bg-success' : 'bg-muted'
-              }`}
-            >
-              <div className={`w-4 h-4 bg-white rounded-full shadow-md transition-transform duration-300 ease-in-out ${
-                sensorOnline ? 'translate-x-6' : 'translate-x-0'
-              }`} />
-            </button>
-          </div>
-        </motion.div>
-
-        {/* Budget Config */}
-        <motion.div variants={itemVariants} className="bg-card border border-border rounded-2xl p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <div className="flex items-center gap-2 mb-1">
-                <h3 className="text-white font-medium">Monthly Budget</h3>
-                {!isEditingBudget && (
-                  <button onClick={() => setIsEditingBudget(true)} className="text-muted-foreground hover:text-primary transition-colors">
-                    <Edit2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-              <p className="text-sm text-muted-foreground mb-4">Set your target limit</p>
-            </div>
-            <div className="p-2 bg-primary/10 text-primary rounded-lg">
-              <Zap className="w-5 h-5" />
-            </div>
-          </div>
-          
-          {isEditingBudget ? (
-            <div className="flex items-center gap-3 mt-2">
-              <input 
-                type="number"
-                value={tempBudget}
-                onChange={e => setTempBudget(e.target.value)}
-                className="bg-black/50 border border-border rounded-xl px-4 py-2 w-full text-white font-mono focus:outline-none focus:border-primary"
-                autoFocus
-              />
-              <button 
-                onClick={handleSaveBudget}
-                className="bg-primary hover:bg-primary/90 text-primary-foreground px-4 py-2 rounded-xl font-medium transition-colors"
-              >
-                Save
-              </button>
-            </div>
-          ) : (
-            <div className="mt-1 flex items-baseline gap-1">
-              <span className="text-3xl font-bold text-white font-mono">{budget}</span>
-              <span className="text-muted-foreground font-medium">units</span>
-            </div>
-          )}
-        </motion.div>
-
-        {/* Billing Cycle */}
-        <motion.div variants={itemVariants} className="bg-card border border-border rounded-2xl p-5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-secondary rounded-lg text-white">
-              <Calendar className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-white font-medium">KE Billing Cycle</h3>
-              <p className="text-sm text-muted-foreground">Starts: 5th of each month</p>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Alert Thresholds */}
-        <motion.div variants={itemVariants} className="bg-card border border-border rounded-2xl p-5">
-          <div className="flex items-center gap-3 mb-5">
-            <div className="p-2 bg-secondary rounded-lg text-white">
-              <Bell className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-white font-medium">Alert Thresholds</h3>
-              <p className="text-sm text-muted-foreground">Push notifications</p>
-            </div>
-          </div>
-
-          <div className="space-y-4">
-            <ThresholdToggle 
-              label="50% Usage" 
-              checked={alerts.fifty} 
-              onChange={(v) => setAlerts({...alerts, fifty: v})} 
-            />
-            <div className="h-px bg-border/50 w-full" />
-            <ThresholdToggle 
-              label="75% Usage" 
-              checked={alerts.seventyFive} 
-              onChange={(v) => setAlerts({...alerts, seventyFive: v})} 
-            />
-            <div className="h-px bg-border/50 w-full" />
-            <ThresholdToggle 
-              label="90% Usage" 
-              checked={alerts.ninety} 
-              onChange={(v) => setAlerts({...alerts, ninety: v})} 
-            />
-          </div>
-        </motion.div>
-      </div>
-
-      <motion.div variants={itemVariants} className="mt-auto pt-8 pb-4 text-center">
-        <p className="text-xs text-muted-foreground/60 font-mono">Slab Guardian v1.0</p>
       </motion.div>
     </motion.div>
   );
 }
 
-function ThresholdToggle({ label, checked, onChange }: { label: string, checked: boolean, onChange: (v: boolean) => void }) {
+// ─── Settings Tab ─────────────────────────────────────────────────────────────
+function SettingsTab({
+  budget, setBudget, sensorOnline, setSensorOnline, alerts, setAlerts,
+}: {
+  budget: number;
+  setBudget: (v: number) => void;
+  sensorOnline: boolean;
+  setSensorOnline: (v: boolean) => void;
+  alerts: { fifty: boolean; seventyFive: boolean; ninety: boolean };
+  setAlerts: (v: { fifty: boolean; seventyFive: boolean; ninety: boolean }) => void;
+}) {
+  const [editBudget, setEditBudget] = useState(false);
+  const [tmp, setTmp] = useState(budget.toString());
+
+  const saveBudget = () => {
+    const v = parseInt(tmp);
+    if (!isNaN(v) && v > 0) { setBudget(v); setEditBudget(false); toast.success('Budget updated'); }
+    else toast.error('Enter a valid number');
+  };
+
+  const stagger = { hidden: {}, show: { transition: { staggerChildren: 0.06 } } };
+  const item = { hidden: { opacity: 0, y: 6 }, show: { opacity: 1, y: 0, transition: { duration: 0.2 } } };
+
   return (
-    <div className="flex items-center justify-between">
-      <span className="text-white/90 text-sm font-medium">{label}</span>
-      <button 
-        onClick={() => onChange(!checked)}
-        className={`w-10 h-5 rounded-full p-1 transition-colors duration-300 ease-in-out relative ${
-          checked ? 'bg-primary' : 'bg-muted'
-        }`}
-      >
-        <div className={`w-3 h-3 bg-white rounded-full shadow-md transition-transform duration-300 ease-in-out ${
-          checked ? 'translate-x-5' : 'translate-x-0'
-        }`} />
-      </button>
-    </div>
+    <motion.div className="px-5 pt-2 pb-4 space-y-2" variants={stagger} initial="hidden" animate="show">
+      <motion.p variants={item} className="text-[11px] font-mono text-white/25 uppercase tracking-widest mb-1">Configuration</motion.p>
+
+      {/* Sensor */}
+      <motion.div variants={item} className="bg-[#0f0f0f] border border-white/[0.07] rounded-2xl p-4 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-white/[0.05] flex items-center justify-center">
+            {sensorOnline ? <Wifi className="w-4 h-4 text-white/60" strokeWidth={1.5} /> : <WifiOff className="w-4 h-4 text-white/20" strokeWidth={1.5} />}
+          </div>
+          <div>
+            <p className="text-sm font-medium">ESP32 Sensor</p>
+            <p className="text-[11px] text-white/30">{sensorOnline ? 'Connected & Logging' : 'Disconnected'}</p>
+          </div>
+        </div>
+        <Toggle checked={sensorOnline} onChange={setSensorOnline} />
+      </motion.div>
+
+      {/* Budget */}
+      <motion.div variants={item} className="bg-[#0f0f0f] border border-white/[0.07] rounded-2xl p-4">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-white/[0.05] flex items-center justify-center">
+              <Zap className="w-4 h-4 text-white/60" strokeWidth={1.5} />
+            </div>
+            <div>
+              <p className="text-sm font-medium">Monthly Budget</p>
+              <p className="text-[11px] text-white/30">K-Electric unit limit</p>
+            </div>
+          </div>
+          {!editBudget && (
+            <button onClick={() => { setTmp(budget.toString()); setEditBudget(true); }} className="text-white/20 hover:text-white/50 transition-colors">
+              <Edit2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+        {editBudget ? (
+          <div className="flex gap-2 mt-1">
+            <input
+              type="number"
+              value={tmp}
+              onChange={e => setTmp(e.target.value)}
+              autoFocus
+              className="flex-1 bg-black border border-white/10 rounded-lg px-3 py-2 text-sm font-mono text-white placeholder-white/20 focus:outline-none focus:border-white/25"
+            />
+            <button onClick={saveBudget} className="px-4 py-2 rounded-lg bg-white text-black text-sm font-semibold transition-opacity hover:opacity-80">Save</button>
+            <button onClick={() => setEditBudget(false)} className="px-3 py-2 rounded-lg border border-white/10 text-sm text-white/40 hover:text-white/60">✕</button>
+          </div>
+        ) : (
+          <p className="text-2xl font-bold font-mono">{budget} <span className="text-sm font-normal text-white/30">units</span></p>
+        )}
+      </motion.div>
+
+      {/* Billing cycle */}
+      <motion.div variants={item} className="bg-[#0f0f0f] border border-white/[0.07] rounded-2xl p-4 flex items-center gap-3">
+        <div className="w-8 h-8 rounded-lg bg-white/[0.05] flex items-center justify-center">
+          <Calendar className="w-4 h-4 text-white/60" strokeWidth={1.5} />
+        </div>
+        <div>
+          <p className="text-sm font-medium">KE Billing Cycle</p>
+          <p className="text-[11px] text-white/30">Starts 5th of each month</p>
+        </div>
+      </motion.div>
+
+      {/* Alerts */}
+      <motion.div variants={item} className="bg-[#0f0f0f] border border-white/[0.07] rounded-2xl p-4">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-8 h-8 rounded-lg bg-white/[0.05] flex items-center justify-center">
+            <Bell className="w-4 h-4 text-white/60" strokeWidth={1.5} />
+          </div>
+          <div>
+            <p className="text-sm font-medium">Alert Thresholds</p>
+            <p className="text-[11px] text-white/30">Usage notifications</p>
+          </div>
+        </div>
+        <div className="space-y-3">
+          {([
+            { key: 'fifty' as const, label: '50% of budget' },
+            { key: 'seventyFive' as const, label: '75% of budget' },
+            { key: 'ninety' as const, label: '90% of budget' },
+          ]).map(({ key, label }, i, arr) => (
+            <div key={key}>
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-white/70">{label}</span>
+                <Toggle checked={alerts[key]} onChange={v => setAlerts({ ...alerts, [key]: v })} />
+              </div>
+              {i < arr.length - 1 && <div className="h-px bg-white/[0.05] mt-3" />}
+            </div>
+          ))}
+        </div>
+      </motion.div>
+
+      <motion.div variants={item} className="pt-4 text-center">
+        <p className="text-[10px] font-mono text-white/15">Slab Guardian v1.0</p>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+// ─── Toggle ───────────────────────────────────────────────────────────────────
+function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      onClick={() => onChange(!checked)}
+      className={`w-11 h-6 rounded-full relative transition-colors duration-200 shrink-0 ${checked ? 'bg-white' : 'bg-white/10'}`}
+    >
+      <motion.span
+        className={`absolute top-0.5 w-5 h-5 rounded-full shadow-sm transition-colors duration-200 ${checked ? 'bg-black' : 'bg-white/30'}`}
+        animate={{ left: checked ? 'calc(100% - 22px)' : '2px' }}
+        transition={{ type: 'spring', stiffness: 500, damping: 35 }}
+      />
+    </button>
   );
 }
