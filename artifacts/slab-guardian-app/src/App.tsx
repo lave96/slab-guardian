@@ -46,8 +46,7 @@ function Dashboard() {
   });
   const [loading, setLoading] = useState(false);
 
-  // YOUR REPLIT API URL
-  const apiUrl = "https://c252e49f-63e9-45af-8bcb-50e8bea52c0e-00-16l0co9k6yp8t.janeway.replit.dev/api/energy";
+  const apiUrl = "https://api.npoint.io/f6bd4d78cdb0b1cde309";
 
   const fetchData = async () => {
     setLoading(true);
