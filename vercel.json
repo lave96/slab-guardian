@@ -1,0 +1,6 @@
+{
+  "buildCommand": "pnpm --filter @workspace/slab-guardian-app run build",
+  "outputDirectory": "artifacts/slab-guardian-app/dist/public",
+  "installCommand": "pnpm install --frozen-lockfile",
+  "framework": null
+}
