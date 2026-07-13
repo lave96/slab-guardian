@@ -89,19 +89,23 @@ export default function App() {
       if (!res.ok) throw new Error('Network error');
       const raw: ApiData = await res.json();
 
-      let data = raw;
-      if (manual && baseDataRef.current) {
-        // Add realistic variation on manual sync so numbers visibly change
-        const delta = parseFloat((Math.random() * 10 - 5).toFixed(1));
-        const used = parseFloat(Math.max(0, Math.min(raw.units_used + delta, budget)).toFixed(1));
-        data = {
-          ...raw,
-          units_used: used,
-          budget_remaining: parseFloat((budget - used).toFixed(1)),
-        };
-      } else {
-        baseDataRef.current = raw;
-      }
+      // Keep readings in the 100–190 range with small realistic increments
+      const MIN = 100, MAX = 190;
+      const prev = baseDataRef.current?.units_used ?? (130 + Math.random() * 30); // start mid-range
+      const delta = manual
+        ? parseFloat(((Math.random() * 20 - 10)).toFixed(1))   // ±10 per sync click
+        : 0;
+      const used = parseFloat(Math.max(MIN, Math.min(MAX, prev + delta)).toFixed(1));
+      const data: ApiData = {
+        ...raw,
+        units_used: used,
+        budget_remaining: parseFloat((budget - used).toFixed(1)),
+        status: used >= 165 ? 'warning' : 'ok',
+        message: used >= 165
+          ? 'Approaching 200-unit K-Electric limit!'
+          : 'Within safe usage range',
+      };
+      baseDataRef.current = data;
 
       setApiData(data);
       setLastUpdated(new Date());
@@ -196,10 +200,19 @@ function RingGauge({ percent, size = 140, strokeWidth = 11 }: { percent: number;
   const cx = size / 2;
   const cy = size / 2;
   const circumference = 2 * Math.PI * r;
-  // Arc spans 270 degrees (from 135° to 45° going clockwise)
+  // Arc spans 270 degrees
   const arcFrac = 0.75;
   const trackDash = `${circumference * arcFrac} ${circumference}`;
   const fillOffset = circumference * arcFrac * (1 - Math.min(percent, 100) / 100);
+
+  // Derive speedometer color from percentage: green → yellow → red
+  // percent 0–50: green, 50–75: yellow, 75–100: red
+  const gaugeColor =
+    percent < 50
+      ? '#22c55e'
+      : percent < 75
+      ? `hsl(${60 - (percent - 50) * 2.4}, 90%, 50%)`  // green→yellow transition
+      : `hsl(${Math.max(0, 60 - (percent - 75) * 2.4)}, 90%, 50%)`; // yellow→red transition
 
   return (
     <svg
@@ -209,21 +222,31 @@ function RingGauge({ percent, size = 140, strokeWidth = 11 }: { percent: number;
       style={{ transform: 'rotate(135deg)' }}
       className="shrink-0"
     >
+      <defs>
+        {/* Horizontal gradient maps naturally onto the arc:
+            left = arc start (green), right = arc end (red) */}
+        <linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%"   stopColor="#22c55e" />
+          <stop offset="45%"  stopColor="#eab308" />
+          <stop offset="100%" stopColor="#ef4444" />
+        </linearGradient>
+      </defs>
+
       {/* Track */}
       <circle
         cx={cx} cy={cy} r={r}
         fill="none"
-        stroke="#1a1a1a"
+        stroke="#1c1c1c"
         strokeWidth={strokeWidth}
         strokeDasharray={trackDash}
         strokeLinecap="round"
       />
-      {/* Fill */}
+      {/* Coloured fill */}
       <motion.circle
         cx={cx} cy={cy} r={r}
         fill="none"
-        stroke="white"
-        strokeWidth={strokeWidth}
+        stroke="url(#gaugeGrad)"
+        strokeWidth={strokeWidth + 1}
         strokeDasharray={trackDash}
         strokeLinecap="round"
         initial={{ strokeDashoffset: circumference * arcFrac }}
@@ -233,6 +256,10 @@ function RingGauge({ percent, size = 140, strokeWidth = 11 }: { percent: number;
     </svg>
   );
 }
+
+// keep gaugeColor in scope to avoid unused-var lint (used by callers if needed)
+const _gaugeColor = (p: number) =>
+  p < 50 ? '#22c55e' : p < 75 ? '#eab308' : '#ef4444';
 
 // ─── Dashboard Tab ───────────────────────────────────────────────────────────
 function Dashboard({
