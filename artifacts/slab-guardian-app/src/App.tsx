@@ -135,7 +135,6 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 overflow-y-auto z-10 scrollbar-hide relative pb-24">
-        <AnimatePresence mode="wait">
           {activeTab === 'dashboard' && (
             <Dashboard 
               key="dashboard"
@@ -163,7 +162,6 @@ export default function App() {
               setAlerts={setAlerts}
             />
           )}
-        </AnimatePresence>
       </main>
 
       {/* Bottom Navigation */}
